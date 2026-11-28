@@ -53,14 +53,30 @@ def run_tool(tmp_path):
     return result.stdout
 
 
-def test_a_strong_negative_correlation_reads_as_held(tmp_path):
-    """Four conditions that learn more and transfer less."""
+def test_a_strong_negative_correlation_is_reported_as_a_perfect_one(tmp_path):
+    """Four conditions that learn more and transfer less.
+
+    With four points the smallest p a permutation test can produce is two over
+    four factorial, which is 0.083, so the criterion is unreachable and the
+    reading has to say that the sample size is what failed, not the effect.
+    """
     arms = {'frozen-base': (0, 0),
             'a': (10, -10), 'b': (8, -8), 'c': (6, -6), 'd': (2, -2)}
     build(tmp_path, arms)
     out = run_tool(tmp_path)
-    assert 'HELD -- the more an adapter learns, the less it transfers' in out, out
     assert '-1.000' in out, out
+    assert 'the criterion was unreachable anyway' in out, out
+    assert 'INCONCLUSIVE on the sample size' in out, out
+
+
+def test_with_enough_conditions_a_strong_negative_correlation_reads_as_held(tmp_path):
+    """Six conditions is enough for the criterion to be reachable."""
+    arms = {'frozen-base': (0, 0),
+            'a': (12, -12), 'b': (10, -10), 'c': (8, -8),
+            'd': (6, -6), 'e': (4, -4), 'f': (2, -2)}
+    build(tmp_path, arms)
+    out = run_tool(tmp_path)
+    assert 'HELD -- the more an adapter learns, the less it transfers' in out, out
 
 
 def test_a_positive_correlation_is_not_held(tmp_path):
