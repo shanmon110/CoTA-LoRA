@@ -309,10 +309,16 @@ if [ -f "$AQA_RUN/mmau/aqa.json" ]; then
         log "$arm on MMAU (exit $code, $(((SECONDS - started) / 60)) min)"
         [ "$code" -eq 0 ] || log "$arm could not be scored on MMAU; see logs/score-$arm.log: $(tail -1 "$RUN/logs/score-$arm.log")"
     done
+    # The summary has to FAIL the run when it fails.  It used to only log the failure, so a
+    # run whose summary step had crashed still finished with exit 0 -- the same silent
+    # failure the Q6 analysis had.  And the summary file's existence is checked, because a
+    # "finished" summary that wrote nothing is not a result.
     "$PY" -m experiments.hearside_pilot.aqa summarize --folder "$MM" --output "$RUN/summary" \
         > "$RUN/logs/summary.log" 2>&1 \
-        && log "summary written to $RUN/summary/aqa.md" \
-        || log "the summary failed; see logs/summary.log: $(tail -1 "$RUN/logs/summary.log")"
+        || stop "the summary failed; see logs/summary.log: $(tail -1 "$RUN/logs/summary.log")"
+
+    [ -f "$RUN/summary/aqa.md" ] || stop "the summary produced no aqa.md; see logs/summary.log"
+    log "summary written to $RUN/summary/aqa.md"
 else
     log "the MMAU folder is not at $AQA_RUN/mmau; the arms are trained but not scored"
 fi
