@@ -46,12 +46,27 @@ def base_id(row_id):
     return row_id.rsplit('#', 1)[0] if '#' in row_id else row_id
 
 
-def per_category(folder, arm, manifest, mcq_rows):
+def label_of(row, manifest, field):
+    """The category label of a row.
+
+    Two corpora label their rows differently: the held-out AVQA manifest carries a
+    `question_type` per question, while MMAU's scoring rows carry `category` and `domain`
+    directly on the row (and `category` there is a list).  Both are handled.
+    """
+    if field == 'question_type':
+        return manifest.get(base_id(row['id']), {}).get('question_type')
+    value = row.get(field)
+    if isinstance(value, list):
+        return '|'.join(sorted(str(v) for v in value))
+    return None if value is None else str(value)
+
+
+def per_category(folder, arm, manifest, mcq_rows, field):
     """Accuracy per question category, and the row count of each."""
     hits, counts = defaultdict(int), defaultdict(int)
     path = pathlib.Path(folder) / 'runs' / arm / 'mcq' / 'predictions.jsonl'
     for row, given in zip(mcq_rows, read_jsonl(path)):
-        category = manifest.get(base_id(row['id']), {}).get('question_type')
+        category = label_of(row, manifest, field)
         if category is None:
             continue
         counts[category] += 1
@@ -78,13 +93,17 @@ def main():
     parser.add_argument('--arms', nargs='*')
     parser.add_argument('--min-rows', type=int, default=100)
     parser.add_argument('--base-arm', default='frozen-base')
+    parser.add_argument('--field', default='question_type',
+                        help="the category field: 'question_type' (AVQA manifest), 'category' or "
+                             "'domain' (on the MMAU rows themselves)")
     args = parser.parse_args()
 
     folder = args.run
-    manifest_path = args.manifest or folder.parent / 'holdout' / 'holdout.jsonl'
-    if not manifest_path.exists():
-        raise SystemExit(f'the manifest {manifest_path} does not exist')
-    manifest = {row['id']: row for row in read_jsonl(manifest_path)}
+    manifest_path = args.manifest
+    if manifest_path is None:
+        candidate = folder.parent / 'holdout' / 'holdout.jsonl'
+        manifest_path = candidate if candidate.exists() else None
+    manifest = ({row['id']: row for row in read_jsonl(manifest_path)} if manifest_path else {})
     mcq_rows = read_jsonl(folder / 'mcq.jsonl')
 
     arms = args.arms
@@ -92,7 +111,7 @@ def main():
         arms = sorted(p.name for p in (folder / 'runs').iterdir()
                       if (p / 'mcq' / 'predictions.jsonl').exists())
 
-    base, counts = per_category(folder, args.base_arm, manifest, mcq_rows)
+    base, counts = per_category(folder, args.base_arm, manifest, mcq_rows, args.field)
     categories = sorted(c for c in base if counts[c] >= args.min_rows)
     if not categories:
         raise SystemExit(f'no category has at least {args.min_rows} rows')
@@ -106,7 +125,7 @@ def main():
     for arm in arms:
         if arm == args.base_arm:
             continue
-        arm_acc, _ = per_category(folder, arm, manifest, mcq_rows)
+        arm_acc, _ = per_category(folder, arm, manifest, mcq_rows, args.field)
         gains = {c: arm_acc[c] - base[c] for c in categories}
         spread = max(gains.values()) - min(gains.values())
         rho = spearman([base[c] for c in categories], [gains[c] for c in categories])
