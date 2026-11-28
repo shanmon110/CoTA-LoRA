@@ -388,17 +388,28 @@ saved factors        down x36, gate x36, up x36
 > `notes-20261128-delivery-status.md` §7.4f 和
 > `experiments/ms_swift_librispeech/tests/test_transport_off_switch.py`（4 个测试）。
 
-**修正后冒烟跑上的实测（16 行训练、8 行评测）：**
+**修正后的实测（16 行训练、64 行评测，MMAU Test-mini）：**
 
 ```
-rows: 8
-accuracy with the transport term live: 75.00%
+rows: 64
+accuracy with the transport term live: 76.56%
 accuracy with the transport term off:   75.00%
-rows whose option letter changed: 0 of 8
+rows whose option letter changed: 1 of 64
 ```
 
-**8 行当然说明不了什么**，这个工具的用途是**在真正的 64 行上再测一遍**，
-但它已经证明了一件重要的事：**这套测量是可行的、且不依赖标签**。
+**第一次真正的读数：传输项是活的，但很弱。**
+64 行里只改了 1 行的答案字母，准确率差 **+1.56 pp**。
+
+**这个数必须照原样写进论文，而且必须带上它的三重限制：**
+1. **这是 16 行训练、2 步的冒烟配置**，不是完整训练；
+2. **只有 64 行**，1 行翻转的区间极宽，**这个 +1.56 pp 不能当效应量用**；
+3. **冒烟配置下 `up` 和 `gate` 几乎没动**（C 的 |.| ≈ 15 是在 C 上，
+   而门项 max |gate| ≈ 1.2e-3）。
+
+**所以正确的说法是："在数值真正生效的配置下，传输项确实会改变输出，
+但在一个只训练了两步的配置上，这个改变小到只影响 64 行里的 1 行。
+完整训练下它有多大，由 Q7 回答。"**
+**不能说的是"传输项不起作用"——那是修好之前的那个无效比较得出的。**
 
 **它同时给出了一个此前没人量化的观察：**
 
