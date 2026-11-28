@@ -60,6 +60,20 @@
 #
 # "No gain" is a legal and useful result.  It is the expected one, and it is recorded as such.
 #
+# THE PARAMETER ACCOUNTING (checked against the checkpoint, 2026-11-29)
+#
+#   AQ-all (the historical arm)   1,179,936   of which 288 are the 36 gates of 8
+#   lora-r8                        1,179,648   so it matches the historical arm minus the gates
+#   lora-r12                       1,769,472
+#   cota-qa-live                   1,769,760   the extra 590,112 is the independent transport term
+#
+# So the criterion's comparison, cota-qa-live against lora-r12, is the one that isolates
+# the transport MECHANISM: the two arms differ by 288 parameters, which are the gates.
+# cota-qa-live against lora-r8 mixes the mechanism with 590,112 extra parameters, and
+# lora-r12 against lora-r8 is the parameter effect with no mechanism at all.  All three
+# columns have to be reported together, or "the transport term won" reads as "the extra
+# parameters won", which is exactly the objection a reviewer would make.
+#
 # COST: three arms at roughly 0.15-0.22 GPU hours each for training, plus the evaluation.
 #
 #   nohup bash experiments/cota_review/run_comparison.sh > /root/autodl-fs/CoTA-LoRA/cota-comparison.out 2>&1 &
