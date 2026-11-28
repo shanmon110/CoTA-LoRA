@@ -878,6 +878,16 @@ rows whose option letter changed: 1 of 64
 **本文测量的是"低秩更新放在哪几层"，而"传输机制本身"这条线
 在这次运行之后仍然没有被有效地测到——不是因为它没跑，是因为它跑得太弱。**
 
+**把样本量从 64 加到 200，比例没有变：**
+```
+rows: 200
+accuracy with the transport term live: 83.00%
+accuracy with the transport term off:   83.00%
+rows whose option letter changed: 1 of 200
+```
+**所以这不是小样本的偶然，是机制的效应量本身就在 0.5% 上下。**
+**这一点很重要，因为它把"传输机制被普通更新淹没了"从一句推测变成了一句测量。**
+
 **同一类静默失败在 Q7 脚本里也有，一并修了：**
 **summary 步骤原来是 `|| log "the summary failed"`，失败也退出 0。
 **现在失败会 `stop` 整个脚本，而且 summary 文件不存在也会 `stop`。**
