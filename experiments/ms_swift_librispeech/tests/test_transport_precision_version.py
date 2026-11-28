@@ -141,3 +141,34 @@ def test_the_independent_term_is_still_not_gated_by_the_gate_multiplier():
     shared_only = apply_transport_gate(base_config(), independent=False)
     assert shared_only['format_version'] == 9
     assert shared_only['format_version'] != cfg['format_version']
+
+def test_the_source_s_own_setters_reach_the_fp32_path_with_the_fixed_config():
+    """End to end on the source's own functions, not on the arithmetic copied out of it.
+
+    This is the check that says the fixed Q7 configuration really does run the FP32 path:
+    the setters are called in the order the plugin calls them, and the resulting config is
+    read back.
+    """
+    outer = fake_outer(base_config())
+    rt.set_transport_gate(outer, 'question_audio')
+    rt.set_transport_signal(outer, 'contrast')
+    rt.set_transport_precision(outer, 'fp32')
+    assert outer._ta_lora_config['format_version'] == 9
+    assert outer._ta_lora_config['transport_precision'] == 'fp32'
+
+
+def test_the_source_s_own_setters_drop_the_setting_with_the_independent_term():
+    """The defect, on the source's own functions.
+
+    The plugin only calls the precision setter at version 9, and the independent term forces
+    version 8, so with the independent term the setting never reaches the branch.
+    """
+    outer = fake_outer(base_config())
+    rt.enable_transport_up(outer)
+    rt.set_transport_gate(outer, 'question_audio')
+    cfg = outer._ta_lora_config
+    assert cfg['format_version'] == 8
+    # this is the plugin's condition, and it is false
+    assert not (cfg['format_version'] == 9)
+    # so the branch that would set the precision never runs, and the default stands
+    assert cfg.get('transport_precision', 'autocast') == 'autocast'
