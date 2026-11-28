@@ -531,7 +531,15 @@ IEMOCAP 的类别是已知的，所以这个检验比 AVQA 锐利得多：
   **Q7 由 `experiments/cota_review/run_after_queue.sh` 在队列退出后自动开跑，
   判据在脚本头里，跑前就写好了，"没有增益"是合法结果。**
 - **Q7 跑完之后读三件事：**
-  **（一）门项存活检查（`gate-live`），
+  **（一）门项存活检查（`gate-live`）：**
+  **脚本里有一处内联的检查（读 checkpoint 里的 `.gate` 张量，报 LIVE / INERT），
+  另有一处是 `research/tools/transport_effect.py`（同一批行算两遍：项开着和项关着，
+  看有多少行的选项字母变了）。**
+  **后者刚刚修过：它原来按"有没有独立 C"找传输模块，
+  而修好第四个缺陷之后 `cota-qa-live` 恰恰不能有独立 C，
+  所以它会在唯一要检查的那个臂上直接退出。**
+  **现在改成按 `transport_gate` 找，7 个回归测试在 `research/tools/test_transport_effect.py`，
+  并且用真实的 setter 核过：修复后的配置给出版本 9、无独立 C、新规则找得到、旧规则找不到。**
   （二）`three_arm_comparison.py` 的预声明判定，
   （三）`lora-r12` 那一列必须一起报**，
   **否则"传输机制赢了"会被读成"参数多了赢了"。**
