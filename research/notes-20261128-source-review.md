@@ -579,3 +579,57 @@ rows whose option letter changed: 1 of 64
 （`/root/autodl-tmp/r1-aqa/data/pilot-01/{train,dev}.jsonl`），
 配置由 `AQ-all.json` 模板复制后只换适配器字段，
 其余（模型、revision、轮数、学习率）不动。**
+
+---
+
+## 12. **第四个缺陷：Q7 那个臂的 FP32 路径会被静默丢掉（2026-11-29，训练前抓到）**
+
+**这是本轮抓到的最要命的一个，因为它会让唯一的训练臂测不到它要测的东西，
+而且不报任何错。**
+
+**`cota-qa-live` 的配置里写了 `transport_precision='fp32'`，
+而 Q7 脚本自己的注释说这条"不是可选的"。**
+**但这条设置从来没有生效过。**
+
+**源码上的推理链（三步，每一步都能核）：**
+
+| 步骤 | 源码位置 | 行为 |
+|---|---|---|
+| 1 | `swift_asr_ta_runtime.py:208` | `set_transport_gate` 里：`format_version = max(version, 8 if independent else 9)` |
+| 2 | `swift_asr_ta_runtime.py:129` | `enable_transport_up` 里：`format_version = max(version, 6)`，并把 `independent_transport_up` 置为 True |
+| 3 | **`plugin.py:55-56`** | **`if cfg['format_version'] == 9: set_transport_signal(...); set_transport_precision(...)`** |
+
+**所以：`independent_transport_up=True` ⇒ 版本 8 ⇒ `set_transport_precision` 从不被调用
+⇒ `branch.transport_precision` 停在类构造函数里的默认值 `'autocast'`。**
+
+**为什么这是致命的而不是无关紧要的：**
+**Q7 脚本的头里写着"FP32 这条路不是可选的"，
+理由是源码自己的注释：BF16 autocast 会把任何与 1 相差小于 2⁻⁹ 的乘子抹掉。**
+**而门项恰好就是那种乘子。**
+**所以那个臂本来要测的"门项在数值上有没有效应"，
+在 autocast 下根本测不出来——它测的是一条已经被抹平的通路。**
+
+**修复：把 `independent_transport_up` 改成 False。**
+**这样版本变成 9，`set_transport_precision` 被调用，FP32 路径活着。**
+**代价是 590,112 个参数（独立 C 是 2048 × 8 × 36）。**
+
+**修复后的参数账（这三个数现在有明确分工）：**
+
+| 比较 | 参数量差 | 隔离的是什么 |
+|---|---:|---|
+| `cota-qa-live` vs `AQ-all`（历史臂） | **0** | **纯机制** |
+| `cota-qa-live` vs `lora-r8` | 288（36 个门） | **纯机制**（同秩对照） |
+| `lora-r12` vs `lora-r8` | 589,824 | **纯参数量**，没有机制 |
+
+**这个修复反而让实验更干净了：**
+**修复前 `cota-qa-live`（1,769,760）和 `lora-r12`（1,769,472）只差 288，
+但它同时多了一个"独立 C 绕过门"的结构变化，
+所以那 288 的差并不干净；**
+**修复后 `cota-qa-live`（1,179,936）和 `AQ-all`（1,179,936）完全一致，
+所以"机制 vs 无机制"这一对比是零参数差的。**
+
+**一条必须写进论文的方法学说明：**
+**"独立 C 在格式 8 下不被门控"这个已��事实，和"格式 8 下 `transport_precision` 被丢弃"
+这个新的事实，是同一个版本号规则的两面。**
+**而这个缺陷的形态和之前抓到的三个一样：**
+**不是代码报错，而是"设置被静默忽略"，所以只能靠读版本号规则才能发现。**
