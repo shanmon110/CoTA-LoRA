@@ -102,6 +102,43 @@ def main():
     print()
     print('The resampling unit is the audio clip, and the difference is paired per row.')
     print('A row that is neither right nor wrong for both arms contributes zero.')
+    print()
+
+    # The open-ended readings, if the run has them.  They need their own scoring rule,
+    # and the rule that treats a formatting habit as a loss of ability is the strict one,
+    # so the stripped rule is reported next to it.  See research/tools/open_ended_rules.py.
+    text_runs = args.run / 'runs'
+    text_arms = [a for a in arms if (text_runs / a / 'text' / 'predictions.jsonl').exists()]
+    if text_arms:
+        import re
+
+        def normalise(text):
+            return re.sub(r'\s+', ' ', str(text).strip().lower()).strip()
+
+        def strip_formatting(text):
+            text = re.sub(r'^\s*[\-\*\u2022]\s*', '', str(text).strip())
+            return normalise(text)
+
+        def text_score(arm):
+            rows = read_jsonl(text_runs / arm / 'text' / 'predictions.jsonl')
+            n = len(rows)
+            strict = sum(normalise(r['prediction']) == normalise(r['reference']) for r in rows)
+            stripped = sum(strip_formatting(r['prediction']) == normalise(r['reference']) for r in rows)
+            bulleted = sum(1 for r in rows if re.match(r'^\s*[\-\*\u2022]', str(r['prediction'])))
+            return 100 * strict / n, 100 * stripped / n, 100 * bulleted / n
+
+        print('the open-ended readings, and how often each arm prefixes a bullet:')
+        print(f'{"arm":16s} {"bulleted":>9s} {"strict":>8s} {"stripped":>9s} {"diff vs base (strict/stripped)":>34s}')
+        base_strict, base_stripped, _ = text_score(args.base_arm)
+        for arm in text_arms:
+            strict, stripped, bulleted = text_score(arm)
+            difference = (f'{strict - base_strict:+.2f} / {stripped - base_stripped:+.2f}'
+                          if arm != args.base_arm else '')
+            print(f'{arm:16s} {bulleted:8.1f}% {strict:8.2f} {stripped:9.2f} {difference:>34s}')
+        print()
+        print('A difference that only appears under the strict rule is a formatting habit.')
+    else:
+        print('(this run has no open-ended predictions)')
 
 
 if __name__ == '__main__':
