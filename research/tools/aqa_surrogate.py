@@ -196,10 +196,21 @@ def main(root, output=None):
 
         with_rule = mean_score('arm', ones_p)
         base_with_rule = mean_score('base', ones_p)
+
+        # THE POSITIVE CONTROL: the rule fitted on a set of rows and scored on the SAME rows.
+        # If it cannot help there, the arm has no per-slot offset to find, and the reading below
+        # is about the arm rather than about the protocol.  This is what showed the protocol was
+        # sound on MMAU, where the frozen base gained +0.45 pp here and the trained arms gained
+        # nothing.
+        sel = np.where(keep)[0]
+        self_bias = fit_rule(z[sel], gold[sel], n_options[sel])
+        self_ruled = apply_rule(self_bias, z[sel], n_options[sel]).argmax(axis=1)
+        self_score = accuracy(self_ruled, np.ones(len(sel), bool), np.ones(len(sel)), gold[sel])
+        control = self_score - arm_score
         if arm == 'frozen-base':
             base_score = arm_score
             say(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
-                f'{"--":>19s}')
+                f'{"--":>19s}   (the control on its own fit rows {control:+.2f} pp)')
             continue
 
         # the bootstrap over the questions
@@ -229,7 +240,8 @@ def main(root, output=None):
             share = f'{"n/a (gain is 0)":>19s}'
         say(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
             f'{share}   (the surrogate on its own {recovered:+.2f} pp of {gain:+.2f} pp; '
-            f'the rule on the arm adds {with_rule - arm_score:+.2f} pp [{lo:+.2f}, {hi:+.2f}])')
+            f'the rule on the arm adds {with_rule - arm_score:+.2f} pp [{lo:+.2f}, {hi:+.2f}]; '
+            f'the control on its own fit rows {control:+.2f} pp)')
 
     say()
     say("The pre-declared reading: if an affine rule on the arm's OWN option logits, fitted on")
@@ -242,6 +254,12 @@ def main(root, output=None):
     say('onto it, over the arm\'s gain over the frozen base.  A share near 100% means the arm')
     say('behaved like the frozen base plus a handful of offsets; a share near 0% means the arm')
     say('moved in a way a fixed offset cannot capture.')
+    say()
+    say('THE CONTROL is the rule fitted on a set of rows and scored on the SAME rows.  It says')
+    say('whether the arm HAS a per-slot offset to find at all.  A control near zero on the trained')
+    say('arms while the frozen base\'s control is positive means the protocol works and the')
+    say('trained arms simply have no fixed per-slot offset -- which is the reading, not a failure')
+    say('of the measurement.')
 
     if output is not None:
         output = pathlib.Path(output)
