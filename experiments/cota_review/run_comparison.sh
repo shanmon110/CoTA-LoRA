@@ -19,7 +19,9 @@
 #   lora-r8         the PARAMETER-MATCHED control: rank 8, alpha 16, 1,179,648 trainable
 #                   parameters against the 1,179,936 of the thirty-six-layer arm this project
 #                   already trained.  The difference is exactly the thirty-six gates of eight.
-#                   It separates "more parameters" from "the transport term".
+#                   It separates "more parameters" from "the transport term", and it is the
+#                   parameter-matched control for cota-qa-live as well, because that arm now
+#                   has the same 1,179,936 (see the parameter accounting below).
 #   cota-qa-live    the transport arm, in the configuration that makes it NUMERICALLY EFFECTIVE:
 #                   gate_multiplier 1, the FP32 transport path, and a 16x gate learning rate.
 #                   The FP32 path is not optional: the source's own comment says BF16 autocast
@@ -65,14 +67,24 @@
 #   AQ-all (the historical arm)   1,179,936   of which 288 are the 36 gates of 8
 #   lora-r8                        1,179,648   so it matches the historical arm minus the gates
 #   lora-r12                       1,769,472
-#   cota-qa-live                   1,769,760   the extra 590,112 is the independent transport term
+#   cota-qa-live                   1,179,936   the gates, and NO independent C (see below)
 #
-# So the criterion's comparison, cota-qa-live against lora-r12, is the one that isolates
-# the transport MECHANISM: the two arms differ by 288 parameters, which are the gates.
-# cota-qa-live against lora-r8 mixes the mechanism with 590,112 extra parameters, and
-# lora-r12 against lora-r8 is the parameter effect with no mechanism at all.  All three
-# columns have to be reported together, or "the transport term won" reads as "the extra
-# parameters won", which is exactly the objection a reviewer would make.
+# cota-qa-live used to carry the independent transport term as well, which made it 1,769,760.
+# That had to change: the independent C forces the checkpoint format to version 8, and the
+# source only applies `transport_precision` at version 9, so the FP32 path was being silently
+# dropped and the arm trained in autocast.  See the note on the adapter below.
+#
+# So now the arm that is PARAMETER-MATCHED to the historical arm is cota-qa-live itself
+# (1,179,936 against 1,179,936 -- the same 36 gates of 8), and lora-r8 is the control without
+# the transport term at all (1,179,648, the same number without the gates).
+#
+#   cota-qa-live - AQ-all    0 parameters    isolates the mechanism alone, against the arm
+#                                         this project already trained
+#   cota-qa-live - lora-r8   288 parameters  the mechanism alone, against the same-rank control
+#   lora-r12 - lora-r8       589,824         the parameter effect, with no mechanism
+#
+# All three columns have to be reported together, or "the transport term won" reads as "the
+# extra parameters won", which is exactly the objection a reviewer would make.
 #
 # COST: three arms at roughly 0.15-0.22 GPU hours each for training, plus the evaluation.
 #
@@ -134,9 +146,22 @@ arms = sys.argv[3].split()
 ADAPTERS = {
     'lora-r12': dict(method='lora', adapter=dict(rank=12, alpha=24, last_n=36)),
     'lora-r8': dict(method='lora', adapter=dict(rank=8, alpha=16, last_n=36)),
+    # NOTE ON independent_transport_up (2026-11-29).  It was True here, and that was wrong.
+    # The source sets the checkpoint format version to 8 when the independent C is present and to
+    # 9 when it is not, and `plugin.py::_install` only calls `set_transport_precision` at version 9.
+    # So with the independent C the `transport_precision='fp32'` below was SILENTLY DROPPED and
+    # the arm trained in autocast -- the exact configuration this arm exists to avoid, because the
+    # source's own comment says BF16 autocast erases any multiplier within 2**-9 of one.
+    # The independent C is therefore off, which makes the version 9 and the FP32 path live.
+    # The cost is 590,112 parameters (the independent C is 2048 x 8 x 36), so this arm now has
+    # 1,179,936 trainable parameters -- the same as the historical arm this project already
+    # trained, gate for gate.  So lora-r8 is its parameter-matched control (the same number
+    # without the gates), and lora-r12 is the parameter-scale control with no mechanism at all.
+    # All three are trained and all three are reported, so the reading can separate the
+    # mechanism from the parameter count whichever way the numbers come out.
     'cota-qa-live': dict(method='ta-lora', adapter=dict(rank=8, alpha=16, last_n=36,
                                                         gate_init=0.0, gate_multiplier=1.0,
-                                                        independent_transport_up=True,
+                                                        independent_transport_up=False,
                                                         transport_gate='question_audio',
                                                         transport_precision='fp32',
                                                         transport_gate_lr_multiplier=16,
