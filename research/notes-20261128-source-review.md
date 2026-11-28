@@ -762,3 +762,45 @@ TypeError: unsupported operand type(s) for -: 'float' and 'NoneType'
 **这条和前面的教训是同一条：**
 **每一步都要有一条"它真的成功了吗"的检查，而不只是"进程退出了 0"。**
 **前三步（训练、抽 logits、分析）里，只有第三步没有这道检查。**
+
+---
+
+## 16. Q7 跑起来之后核的三件事（2026-11-29 05:35）
+
+**Q7 在 05:04 自动开跑（队列退出后 `run_after_queue.sh` 启动的），
+`lora-r12` 16 分钟训完，`lora-r8` 在训。**
+**趁等待核了三件事，都用实测而不是读代码。**
+
+### 16.1 `lora-r12` 的参数计数和预声明的账一模一样
+
+```
+lora-r12: 1,769,472 trainable params（脚本头里写的就是 1,769,472）
+best step 128
+```
+**从 checkpoint 的张量读出来的，和预声明的账一字不差。**
+
+### 16.2 `lora-r8` 其实是 `AQ-all` 的严格匹配对照
+
+**逐字段比了脚本生成的配置和历史臂 `AQ-all` 的配置：**
+```
+training  same=True      generation  same=True     model         same=True
+model_revision same=True  model_type same=True     objective     same=True
+patience   same=True      task        same=True
+```
+**连 seed 都是一样的 42，data_seed 也是 42，学习率、步数、batch、warmup、调度器全一样。**
+**所以 `lora-r8` 和 `AQ-all` 之间的差别就是"那 36 个门项"，
+不是别的。这让 `cota-qa-live` 对 `AQ-all` 的对比成为一个零参数差的对比。**
+
+### 16.3 两个 LoRA 配置里没有混进传输字段
+
+```
+lora-r12: {'rank': 12, 'alpha': 24, 'last_n': 36}    methods: ['lora']
+lora-r8:  {'rank': 8,  'alpha': 16, 'last_n': 36}    methods: ['lora']
+```
+**没有 `transport_gate`、没有 `gate_multiplier`、没有 `independent_transport_up`。
+**这是"诚实配置"的要求：训练器只在 `method == 'ta-lora'` 下读这些字段，
+留着它们会让配置说谎它到底训了什么。**
+
+**还有一件已经确认的：`cota-qa-live` 的配置里
+`independent_transport_up: false`，也就是第四个缺陷的修复在这次训练里生效
+（版本 9，FP32 路径是活的）。**
