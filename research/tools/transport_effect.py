@@ -107,19 +107,30 @@ def main():
     if not rows:
         raise SystemExit('the manifest is empty')
 
+    # A module carries the transport term when it has the transport output matrix at all.  The
+    # INDEPENDENT C is optional: `cota-qa-live` deliberately has none, because carrying one
+    # forces the checkpoint format to version 8 and the source only applies
+    # `transport_precision` at version 9 -- so an arm with a C trains in autocast and the gate
+    # multiplier, which is exactly the kind of coefficient autocast erases, has no effect.
+    # For an arm without a C the multiplier alone switches the whole term off, because
+    # `_fp32_transport` then computes nothing but the gated product.
     modules = [module for name, module in model.named_modules()
-               if name.endswith('ta_adapter') and hasattr(module, 'transport_up')
-               and module.transport_up is not None]
+               if name.endswith('ta_adapter') and getattr(module, 'transport_gate', None) is not None]
     if not modules:
-        raise SystemExit('this checkpoint has no independent transport branch (C), so the '
-                         'transport term cannot be switched off and on for comparison')
+        raise SystemExit('this checkpoint has no transport branch at all, so the transport '
+                         'term cannot be switched off and on for comparison')
+    with_c = [m for m in modules if getattr(m, 'transport_up', None) is not None]
+    print(f'transport modules: {len(modules)}, of which {len(with_c)} carry an independent C')
+    if not with_c:
+        print('no independent C: the gate multiplier alone switches the whole term off, which '
+              'is what the source does when transport_up is None.')
 
     recorded = {id(m): float(getattr(m, 'gate_multiplier', 0.)) for m in modules}
     generation = cfg.get('generation', {'batch_size': 2})
 
     # The independent C is a parameter, so it is zeroed in place for the OFF pass and restored
     # afterwards.  The clone is the exact value, so the checkpoint is left bit-identical.
-    saved = [(m.transport_up, m.transport_up.detach().clone()) for m in modules]
+    saved = [(m.transport_up, m.transport_up.detach().clone()) for m in with_c]
 
     def set_transport(on):
         if on:

@@ -665,3 +665,39 @@ rows whose option letter changed: 1 of 64
 而共享门向量的学习率是普通学习率。**
 **这不影响判据（判据比的是 `cota-qa-live` 对 `lora-r12`），
 但读那个臂的中间量时必须知道这两者的区别。**
+
+---
+
+## 14. 第四个缺陷的连带动坏了"门项存活检查"（2026-11-29）
+
+**修好第四个缺陷（去掉独立 C）之后，`research/tools/transport_effect.py` 就坏了，
+而它恰好是 Q7 跑完以后必读的三件事之一。**
+
+**原因：那个工具是按"有没有独立 C"来找传输模块的：**
+```
+modules = [... if hasattr(module, 'transport_up') and module.transport_up is not None]
+if not modules:
+    raise SystemExit('this checkpoint has no independent transport branch (C), so the '
+                     'transport term cannot be switched off and on for comparison')
+```
+**而 `cota-qa-live` 恰恰不能有独立 C——有的话就退回版本 8，FP32 路径又没了。**
+**所以这个工具会在它唯一要检查的那个臂上直接退出。**
+
+**这不是"工具太严"，是"工具的判据和修好的配置对不上"。**
+**而且它暴露了一个更深的东西：判据（有没有独立 C）和机制（门项本身是不是活的）
+本来就不是一回事。**
+
+| 配置 | 门项乘子归零后 | 还需要额外关掉什么 |
+|---|---|---|
+| 有独立 C | **输出不变**（`_project` 把 `F.linear(extra, transport_up)` 加在门外面） | 独立 C 必须一起清零，否则是拿项和自己比 |
+| 无独立 C | **输出改变**（`_fp32_transport` 只算门控乘积） | 不需要，门项乘子就是全部 |
+
+**修法：按 `transport_gate` 找模块（那是运行时真正设置的开关），
+而不是按 `transport_up` 找；有 C 就一起清零，没有 C 就只清门项乘子。**
+**并且工具现在会把"有 C / 无 C"打印出来，让读数的人知道自己读到的是哪一种。**
+
+**回归测试：`research/tools/test_transport_effect.py`，7 个测试，用的是真实的 `_SharedAtoms`，
+其中两个直接测上面那张表的两行。**
+
+**这条的教训和第四个缺陷是同一条：**
+**每一次"为了让某个臂生效"而改配置，都要回去看有没有别的工具假设了旧配置。**
