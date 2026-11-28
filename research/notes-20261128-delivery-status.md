@@ -426,6 +426,19 @@ IEMOCAP 的类别是已知的，所以这个检验比 AVQA 锐利得多：
   **判据已在跑前写下；"没有增益"是合法结果。**
 - **28 篇表的复现**没做（需要 28 次训练，本轮范围外）。
 - **`git stash` 的冗余条目**需要人工 drop（权限分类器拦住了自动执行）。
+  **核实过是安全的（2026-11-29）：** 这一条是 `stash@{0}`，
+  SHA `2e8bb1852687c091683055ed4dd16045c5374a04`，标签 `cota-analysis-20261127-premerge`，
+  它只含 `research/tools/emotion_prior_all_arms.py` 的一个旧版本
+  （blob `fec39a1`）。
+  **而这个 blob 已经在 git 历史里**（`git rev-list --all --objects` 能查到），
+  **后来的提交 `7e477c4` 重写了同一个文件，把那段校准代码并进了运行自己的实现，
+  文档字符串和方法说明都更新过。所以 drop 它不会丢任何东西。**
+  **命令（注意先按标签重新定位，不要直接用 `stash@{0}`，因为索引会变）：**
+  ```
+  git stash list --format='%gd %H %gs' | grep cota-analysis-20261127-premerge
+  git stash drop stash@{0}
+  ```
+  **不要用 `git stash pop`——那个栈是主检出和其它 worktree 共用的。**
 
 ### 7.6. **2026-11-29 补上的三件事（在 Q7 训练之前必须先解决的）**
 
