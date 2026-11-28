@@ -35,3 +35,18 @@ checkpoint-*/
 outputs/
 tensorboard/
 # Preserve exported research logs and aggregate evidence.
+
+# Run folders, logs and archives produced by the experiments on this machine.
+# These are outputs, not source: the tracked record of each run is the file
+# under research/ that reports its reading, and the raw logs stay on disk.
+/deps/
+/src-*/
+/for-claude-*/
+/d2-*/
+/d2b-*/
+/hearside-*/
+/queue*/
+/queue.out
+/cota-comparison.out
+/run-d2b-*.sh
+*.tar.gz
