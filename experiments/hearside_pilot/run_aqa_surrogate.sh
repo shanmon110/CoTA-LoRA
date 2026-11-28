@@ -90,9 +90,15 @@ for arm in $ARMS; do
     [ "$code" -eq 0 ] || log "$arm could not be scored; see logs/logits-$arm.log: $(tail -1 "$RUN/logs/logits-$arm.log")"
 done
 
+# The analysis has to FAIL the run when it fails.  It used to only log the failure, and the
+# queue recorded the step as "ok", so a run whose only analysis step had crashed looked
+# finished.  The summary file is also checked, because the tool used to write no file at all.
 "$PY" research/tools/aqa_surrogate.py --root "$RUN/logits" --output "$RUN/summary" \
     > "$RUN/logs/analysis.log" 2>&1 \
-    || log "the analysis failed; see logs/analysis.log: $(tail -1 "$RUN/logs/analysis.log")"
+    || stop "the analysis failed; see logs/analysis.log: $(tail -1 "$RUN/logs/analysis.log")"
 
-[ -f "$RUN/summary/aqa-surrogate.md" ] && cat "$RUN/summary/aqa-surrogate.md" | tee -a "$RUN/pilot.log"
+[ -f "$RUN/summary/aqa-surrogate.md" ] \
+    || stop "the analysis produced no summary file; see logs/analysis.log"
+
+cat "$RUN/summary/aqa-surrogate.md" | tee -a "$RUN/pilot.log"
 log "done"

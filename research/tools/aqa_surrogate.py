@@ -19,10 +19,14 @@ logits moved in a way a fixed offset cannot capture.
 The measurements, for every arm:
 
   arm as it answers        the accuracy the arm actually gets
-  base + arm's rule        the FROZEN BASE's logits with the arm's fitted rule transplanted,
-                            which asks whether the rule alone is what the arm learned
+  base + arm's rule        the FROZEN BASE's logits with the arm's fitted rule transplanted.
+                           THIS IS THE SURROGATE, and it is the column the share is computed
+                           from, because it is the one that is comparable with the IEMOCAP
+                           reading: the surrogate is the frozen base plus a few offsets, and
+                           the share is how much of the arm's gain over the base that
+                           surrogate reproduces.
   arm + arm's rule         an affine rule on the arm's OWN logits, fitted on one half of the
-                            questions and scored on the other
+                           questions and scored on the other
 
 The rule is fitted on one half of the questions and scored on the other, both directions, so no
 number is a fit on the rows it is scored on.  The interval is a bootstrap over the questions.
@@ -58,25 +62,66 @@ def fit_rule(logits, gold, n_options, *, steps=400, rate=0.5):
     The gold is the letter of the correct option in the DISPLAY order, so the rule is a per-slot
     offset, exactly the AQA counterpart of the IEMOCAP per-letter offset.
 
-    The rule is fitted per option count, because a row with two options has no slot C.  The rows
-    here all have the same number of options, so the rule has that many degrees of freedom.
+    The rule is fitted PER OPTION COUNT, because a row with two options has no slot C.
+    AQA does not have a single option count: the test set has 2-, 4-, 5- and 8-option rows, and
+    the logits are padded to eight columns with -inf.  So one bias vector cannot be applied to
+    all of them at once, and fitting one used to die with a broadcast error on the first call.
+
+    What is returned is a dict from width to bias vector, because the rule has to be
+    TRANSFERRED from the half it was fitted on to the half it is scored on, and the two halves
+    do not contain the same rows.
     """
-    width = int(n_options.max())
-    counts = np.bincount(gold, minlength=width)
-    weight = (len(gold) / np.maximum(width * counts, 1))[gold]
-    bias = np.zeros(width)
-    onehot = np.zeros_like(logits)
-    onehot[np.arange(len(gold)), gold] = 1
-    for _ in range(steps):
-        z = logits + bias
-        p = np.exp(z - z.max(axis=1, keepdims=True))
-        p /= p.sum(axis=1, keepdims=True)
-        bias -= rate * ((p - onehot) * weight[:, None]).mean(axis=0)
-        bias -= bias.mean()
-    return bias
+    biases = {}
+    for w in np.unique(n_options):
+        sel = np.where(n_options == w)[0]
+        if len(sel) == 0:
+            continue
+        sub_logits = logits[sel]
+        sub_gold = gold[sel]
+        counts = np.bincount(sub_gold, minlength=int(w))
+        weight = (len(sub_gold) / np.maximum(int(w) * counts, 1))[sub_gold]
+        onehot = np.zeros_like(sub_logits[:, :int(w)])
+        onehot[np.arange(len(sub_gold)), sub_gold] = 1
+        sub_bias = np.zeros(int(w))
+        for _ in range(steps):
+            z = sub_logits[:, :int(w)] + sub_bias
+            p = np.exp(z - z.max(axis=1, keepdims=True))
+            p /= p.sum(axis=1, keepdims=True)
+            sub_bias -= rate * ((p - onehot) * weight[:, None]).mean(axis=0)
+            sub_bias -= sub_bias.mean()
+        biases[int(w)] = sub_bias
+    return biases
+
+
+def apply_rule(biases, logits, n_options):
+    """Add the per-width rule to the logits of any set of rows.
+
+    The rule was fitted on one half of the questions and this applies it to the other, so the
+    rows here are not the rows the rule was fitted on.  A row gets the bias for its own option
+    count, and the padded columns are left where they were.
+    """
+    out = logits.copy()
+    for w, bias in biases.items():
+        sel = np.where(n_options == w)[0]
+        if len(sel) == 0:
+            continue
+        out[sel, :w] = logits[sel, :w] + bias
+    return out
 
 
 def main(root, output=None):
+    """Run the surrogate test and write the summary to `output` if one is given.
+
+    The lines are collected as well as printed, because the caller checks for the summary FILE:
+    the script that runs this used to print everything to its log and write no file, so a run
+    could finish with no result on disk.
+    """
+    lines = []
+
+    def say(text=''):
+        print(text)
+        lines.append(text)
+
     root = pathlib.Path(root)
     base_z, base_rows = load(root, 'frozen-base')
     gold = np.array([LETTERS.index(r['gold']) for r in base_rows])
@@ -103,15 +148,21 @@ def main(root, output=None):
             out.append(float((weights[m] * (pred[m] == c)).sum() / total) if total else 0.0)
         return 100 * float(np.mean(out))
 
-    print('=' * 104)
-    print('== P5: can a few degrees of freedom on the arm\'s own logits reconstruct its behaviour?')
-    print(f'   rows {len(base_rows)}, questions {nclust}, four-option rows {int(keep.sum())}')
-    print()
-    print(f'   {"arm":16s} {"as it answers":>14s} {"arm + its rule":>15s} {"base + its rule":>16s} '
-          f'{"share of the gain":>19s}')
+    say('=' * 104)
+    say("== P5: can a few degrees of freedom on the arm's own logits reconstruct its behaviour?")
+    say(f'   rows {len(base_rows)}, questions {nclust}, four-option rows {int(keep.sum())}')
+    say()
+    say(f'   {"arm":16s} {"as it answers":>14s} {"arm + its rule":>15s} {"base + its rule":>16s} '
+        f'{"share of the gain":>19s}')
 
     base_score = None
-    for arm in sorted(p.name for p in root.iterdir() if (p / 'mcq' / 'done.json').exists()):
+    # The frozen base has to be scored FIRST: it is the baseline every arm is contrasted against,
+    # and sorting puts the trained arms before it (AQ-all sorts before frozen-base), so the
+    # contrast used to be computed against None.
+    available = sorted(p.name for p in root.iterdir() if (p / 'mcq' / 'done.json').exists())
+    if 'frozen-base' in available:
+        available = ['frozen-base'] + [a for a in available if a != 'frozen-base']
+    for arm in available:
         z, rows = load(root, arm)
         if [r['id'] for r in rows] != [r['id'] for r in base_rows]:
             raise ValueError(f'{arm}: rows differ from the frozen base')
@@ -127,8 +178,12 @@ def main(root, output=None):
                 app = np.isin(index, list(app_idx)) & keep
                 bias = fit_rule(z[fit], gold[fit], n_options[fit])
                 idx = np.where(app)[0]
-                pieces.append((idx, raw[idx].copy(), (z[idx] + bias).argmax(axis=1),
-                               (base_z[idx] + bias).argmax(axis=1)))
+                # the rule is fitted on the fit half and applied to the apply half, which is why
+                # it is a dict from option count to bias and not a per-row array
+                arm_rule = apply_rule(bias, z[idx], n_options[idx])
+                base_rule = apply_rule(bias, base_z[idx], n_options[idx])
+                pieces.append((idx, raw[idx].copy(), arm_rule.argmax(axis=1),
+                               base_rule.argmax(axis=1)))
         ones_p = np.ones(len(gold))
 
         def mean_score(kind, weights):
@@ -143,8 +198,8 @@ def main(root, output=None):
         base_with_rule = mean_score('base', ones_p)
         if arm == 'frozen-base':
             base_score = arm_score
-            print(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
-                  f'{"--":>19s}')
+            say(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
+                f'{"--":>19s}')
             continue
 
         # the bootstrap over the questions
@@ -155,18 +210,45 @@ def main(root, output=None):
             draws.append(mean_score('arm', w) - mean_score('raw', w))
         lo, hi = np.percentile(draws, [2.5, 97.5])
         gain = arm_score - base_score
-        recovered = with_rule - base_score
-        share = 100 * recovered / gain if gain else float('nan')
-        print(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
-              f'{share:17.1f}%   (the rule on its own {recovered:+.2f} pp of {gain:+.2f} pp; '
-              f'the rule on the arm adds {with_rule - arm_score:+.2f} pp [{lo:+.2f}, {hi:+.2f}])')
+        # The share is computed from the SURROGATE column: the frozen base with the arm's rule
+        # transplanted onto it.  That is the quantity the IEMOCAP reading used -- the surrogate
+        # is the frozen base plus a few offsets -- and it is the only one of the three columns
+        # that can reproduce a gain over the base, because the other two start from the arm's own
+        # logits and already contain whatever the arm learned.
+        recovered = base_with_rule - base_score
+        # A share of the gain only means something when the gain is POSITIVE.  On MMAU the arms
+        # transfer NEGATIVELY, so a ratio of two negative numbers reads as a large positive
+        # share while the surrogate actually reproduced a LOSS of the same size -- which would
+        # read as "the surrogate explains the arm" when it explains nothing.  So the share is
+        # only printed for a positive gain; for a negative one the signed numbers speak.
+        if gain > 0:
+            share = f'{100 * recovered / gain:17.1f}%'
+        elif gain < 0:
+            share = f'{"n/a (gain < 0)":>19s}'
+        else:
+            share = f'{"n/a (gain is 0)":>19s}'
+        say(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
+            f'{share}   (the surrogate on its own {recovered:+.2f} pp of {gain:+.2f} pp; '
+            f'the rule on the arm adds {with_rule - arm_score:+.2f} pp [{lo:+.2f}, {hi:+.2f}])')
 
-    print()
-    print('The pre-declared reading: if an affine rule on the arm\'s own option logits, fitted on')
-    print('one half of the questions and scored on the other, reproduces most of the arm\'s gain')
-    print('over the frozen base, then the gain is a decision-rule artefact.  If it does not, the')
-    print('arm\'s logits moved in a way a fixed offset cannot capture, and the change is in the')
-    print('representation.')
+    say()
+    say("The pre-declared reading: if an affine rule on the arm's OWN option logits, fitted on")
+    say('one half of the questions and scored on the other, reproduces most of the arm\'s gain')
+    say('over the frozen base, then the gain is a decision-rule artefact.  If it does not, the')
+    say('arm\'s logits moved in a way a fixed offset cannot capture, and the change is in the')
+    say('representation.')
+    say()
+    say('The share is the surrogate\'s share: the frozen base with the arm\'s rule transplanted')
+    say('onto it, over the arm\'s gain over the frozen base.  A share near 100% means the arm')
+    say('behaved like the frozen base plus a handful of offsets; a share near 0% means the arm')
+    say('moved in a way a fixed offset cannot capture.')
+
+    if output is not None:
+        output = pathlib.Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        path = output / 'aqa-surrogate.md'
+        path.write_text('\n'.join(lines) + '\n')
+        print(f'\nsummary written to {path}')
 
 
 if __name__ == '__main__':
