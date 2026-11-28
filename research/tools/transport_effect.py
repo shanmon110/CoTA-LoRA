@@ -8,14 +8,28 @@ swamped by the ordinary low-rank update, would change nothing a reviewer could m
 
 So this tool measures the effect directly, on real audio and real questions.  It scores the
 same rows twice with the same adapter: once with the transport term live, and once with the
-multiplier set to zero, which switches the term off exactly and only the transport term.  It
-reports:
+term switched off, and it reports:
 
   the accuracy with the term live and with it off;
-  how many rows change their answer letter;
-  the largest shift in the answer logits.
+  how many rows change their answer letter.
 
 A term that is present but changes nothing is a result to report, not a bug to hide.
+
+WHAT "OFF" HAS TO MEAN, AND WHY THE MULTIPLIER ALONE IS NOT ENOUGH
+--------------------------------------------------------------------
+The transport term has two independent parts, and the gate multiplier only reaches one of them:
+
+  * the GATED term, `up @ (gate * gate_multiplier * extra)`  -- switched off by the multiplier;
+  * the INDEPENDENT term, `transport_up @ extra`             -- NOT multiplied by the gate.
+
+`swift_asr_ta_runtime.py::_project` and `::_fp32_transport` both add the independent term
+outside the gate, so with the multiplier at zero the transport term is still alive whenever the
+adapter carries an independent C.  Scoring "live" against "multiplier zero" in that
+configuration compares the term with itself and finds nothing, every time.
+
+So the OFF pass must switch off BOTH parts: the multiplier to zero AND the independent C to
+zero.  The C is zeroed by zeroing its weights for the duration of the pass and restoring them
+afterwards, which leaves the checkpoint itself untouched.
 
 Run from the repository root:
 
@@ -103,17 +117,31 @@ def main():
     recorded = {id(m): float(getattr(m, 'gate_multiplier', 0.)) for m in modules}
     generation = cfg.get('generation', {'batch_size': 2})
 
-    def with_multiplier(value):
-        for module in modules:
-            set_gate_multiplier(model, recorded[id(module)] if value is None else value)
+    # The independent C is a parameter, so it is zeroed in place for the OFF pass and restored
+    # afterwards.  The clone is the exact value, so the checkpoint is left bit-identical.
+    saved = [(m.transport_up, m.transport_up.detach().clone()) for m in modules]
 
-    with_multiplier(None)
+    def set_transport(on):
+        if on:
+            for module, value in saved:
+                with torch.no_grad():
+                    module.copy_(value)
+            for module in modules:
+                set_gate_multiplier(model, recorded[id(module)])
+            return
+        for module, _ in saved:
+            with torch.no_grad():
+                module.zero_()
+        for module in modules:
+            set_gate_multiplier(model, 0.)
+
+    set_transport(True)
     live, tokens, letters = score_letters(model, template, rows, generation)
 
-    with_multiplier(0.)
+    set_transport(False)
     off, _, _ = score_letters(model, template, rows, generation)
 
-    with_multiplier(None)
+    set_transport(True)
 
     changed = sum(1 for a, b in zip(live, off) if a != b)
     correct = [r for r in rows]
@@ -131,9 +159,11 @@ def main():
     print(f'accuracy with the transport term off:   {accuracy(off):.2f}%')
     print(f'rows whose option letter changed: {changed} of {len(rows)}')
     print()
-    print('The multiplier was set to zero for the second pass, which switches the transport term')
-    print('off and changes nothing else.  A term that leaves every letter alone is present but')
-    print('inert, and that would be reported as such.')
+    print('The second pass switches off BOTH parts of the transport term: the gate multiplier')
+    print('goes to zero and the independent C is zeroed, then both are restored.  Switching off')
+    print('the multiplier alone would leave the independent C alive and compare the term with')
+    print('itself.  A term that leaves every letter alone is present but inert, and that is')
+    print('reported as such rather than hidden.')
 
 
 if __name__ == '__main__':
