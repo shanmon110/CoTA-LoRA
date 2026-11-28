@@ -91,6 +91,20 @@ def permutation_p(xs, ys, rng, draws=10000):
     return observed, (count + 1) / (draws + 1)
 
 
+def smallest_reachable_p(n):
+    """The smallest two-sided permutation p a sample of n points can produce.
+
+    With n points there are n! permutations, and the two that reverse the order
+    completely both give the largest possible absolute correlation, so the
+    smallest p a test can reach is 2/n!.  Below five points that is larger than
+    the usual 0.05, and the criterion is then unreachable however strong the
+    effect is.  Saying so is the point: a reading that reports "not significant"
+    for a perfect correlation of four points has to say why.
+    """
+    import math
+    return 2.0 / math.factorial(n) if n <= 7 else 0.0
+
+
 def family_of(arm):
     """The condition an arm belongs to: the seed suffix is dropped."""
     for suffix in ('-s43', '-s44', '-s45'):
@@ -139,10 +153,16 @@ def report(name, pairs):
               f'({len(families[name_])} seed(s))')
     print(f'   Spearman(learned, transferred) = {rho_f:+.3f}   permutation p = {p_f:.4f}   '
           f'({"negative" if rho_f < 0 else "positive"})')
+    floor = smallest_reachable_p(len(family_points))
     if p_f < 0.05 and rho_f < 0:
         print('   reading: HELD -- the more an adapter learns, the less it transfers')
     elif p_f < 0.05:
         print('   reading: NOT HELD -- the correlation runs the other way')
+    elif floor > 0.05:
+        print(f'   reading: NOT HELD -- and the criterion was unreachable anyway: with '
+              f'{len(family_points)} points the smallest p a permutation test can produce is '
+              f'{floor:.3f}, which is above 0.05.')
+        print('   So this reading is INCONCLUSIVE on the sample size, not on the effect.')
     else:
         print('   reading: NOT HELD -- the two measurements are independent')
     print()
