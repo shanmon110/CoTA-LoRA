@@ -51,7 +51,30 @@
 
 ## 与导出清单的差异
 
-`research/EXPORT_MANIFEST.json` 记录的是交接快照 `043b6fc`，本分支没有改写它。因此在本分支上运行 `python tools/verify_handoff_export.py` 会报告下面 4 个文件内容不同，这是预期的；其余 2382 项不变。清单中的原始 SHA-256：
+`research/EXPORT_MANIFEST.json` 记录的是交接快照 `043b6fc`，本分支没有改写它。
+因此在当前分支上运行 `python tools/verify_handoff_export.py` 会报告差异，这是预期的。
+
+**当前的实测量（2026-11-29 复核）：**
+
+| 类别 | 数量 | 说明 |
+|---|---:|---|
+| `missing file` | 310 | 已移除的 WEST 工具包（`west/`、`west_adapters/`）及其相关文件 |
+| `content differs` | 19 | 下面列出，每一项都能追到一个具体的提交 |
+| `symlink differs` | 2 | `examples/aishell/asr/{tools,west}` |
+
+**19 项内容不同的文件，按改动来源分类：**
+
+| 来源提交 | 文件 |
+|---|---|
+| `2c2c6c8` 移除 WEST 工具包 | `CLAUDE.md`、`.pre-commit-config.yaml`、`experiments/ms_swift_aqa/paper_late.py`、`experiments/ms_swift_aqa/paper_middle.py`、`experiments/ms_swift_aqa/papers28/provenance.py`、`experiments/ms_swift_aqa/papers28/sources-21-28.md`、`experiments/ms_swift_iemocap/prepare.py`、`research/papers/README.md`、`research/papers/catalog.json` |
+| `092eddb` 层段对照 | `experiments/ms_swift_librispeech/{plugin.py,swift_asr_ta_runtime.py,train.py,adapter_audit.py}` |
+| `8b4583e` 匹配对照与 FP32 传输 | `experiments/ms_swift_aqa/transfer_eval.py` |
+| `5214c84` 记录两次未记录的运行 | `experiments/ms_swift_iemocap/evaluate.py` |
+| `18f3705` 记录单种子结果 | `README.md` |
+| `bbcce6d` 记录表里的臂到底是什么 | `research/REPRODUCIBILITY.md` |
+| `63405ec` 把运行目录加入 `.gitignore` | `.gitignore` |
+
+**清单中的原始 SHA-256（前四个是最早记录的，其余按上表对应）：**
 
 | 文件 | 交接快照中的 SHA-256 |
 |---|---|
