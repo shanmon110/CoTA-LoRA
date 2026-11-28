@@ -34,6 +34,25 @@
 # On the corrected baseline (the label-free class-marginal correction of the frozen base, the
 # same correction used throughout the analysis):
 #
+#   (2026-11-29) That correction is defined for a task with a fixed class set -- it re-indexes
+#   the option log probabilities onto the emotion axis and subtracts one offset per emotion --
+#   and AQA has no class axis at all, every question has its own options.  So the correction has
+#   no AQA version.  It turns out not to matter, and that is a measurement rather than an
+#   assumption: the ceiling of ANY fixed letter remap, chosen with the gold, is 0.00 pp on every
+#   domain of every arm on MMAU, so no label-free correction can gain a single point and the
+#   corrected baseline IS the plain one.  `research/tools/three_arm_comparison.py --check-prior`
+#   recomputes that ceiling on these arms.
+#
+#   The contrast the criterion asks for is `cota-qa-live` against `lora-r12`, and the
+#   repository's own summary cannot produce it: `aqa.py`'s PAIRS tuple is hardcoded to the `AQ-*`
+#   families, so the three new arms each get a contrast against the frozen base but never against
+#   each other.  `research/tools/three_arm_comparison.py` computes it, with the audio cluster
+#   bootstrap and the pre-declared reading:
+#
+#       python3 -I research/tools/three_arm_comparison.py --folder "$RUN/mmau" \
+#           --arms lora-r12 lora-r8 cota-qa-live --base frozen-base --check-prior \
+#           --output "$RUN/summary"
+#
 #   if cota-qa-live beats lora-r12 by MORE THAN 2 pp, the transport term does something a
 #       matched LoRA cannot, and the project has a method contribution to make;
 #   if it does not, the transport term buys nothing over a matched LoRA, the transport line is
