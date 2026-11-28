@@ -63,7 +63,10 @@ def main():
     runs = args.run / 'runs'
     available = sorted(p.name for p in runs.iterdir()
                        if (p / 'mcq' / 'predictions.jsonl').exists())
-    arms = args.arms or available
+    # Every arm that has a folder is listed, even one with no predictions yet, so an
+    # arm that has not finished cannot be mistaken for an arm that was left out.
+    every = sorted(p.name for p in runs.iterdir() if p.is_dir())
+    arms = args.arms or every
 
     base_rows = read_jsonl(runs / args.base_arm / 'mcq' / 'predictions.jsonl')
     base_ok = np.array([row['is_correct'] for row in base_rows], float)
