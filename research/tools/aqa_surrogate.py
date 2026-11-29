@@ -215,11 +215,22 @@ def main(root, output=None):
 
         # the bootstrap over the questions
         draws = []
+        share_draws = []
         for _ in range(BOOT):
             picked = rng.integers(0, nclust, nclust)
             w = np.bincount(picked, minlength=nclust).astype(float)[index]
             draws.append(mean_score('arm', w) - mean_score('raw', w))
+            # The share is recomputed inside the SAME draw, so its interval accounts for the
+            # correlation between the gain and the recovery.  Drawing them separately would
+            # understate the interval, because both are functions of the same resampled rows.
+            g = mean_score('arm', w) - mean_score('base', w)
+            r = mean_score('base', w) - mean_score('raw', w)
+            share_draws.append(100 * r / g if g > 0 else np.nan)
         lo, hi = np.percentile(draws, [2.5, 97.5])
+        share_draws = np.asarray(share_draws, dtype=float)
+        finite = share_draws[np.isfinite(share_draws)]
+        share_lo, share_hi = (np.percentile(finite, [2.5, 97.5]) if len(finite) > 20
+                              else (float('nan'), float('nan')))
         gain = arm_score - base_score
         # The share is computed from the SURROGATE column: the frozen base with the arm's rule
         # transplanted onto it.  That is the quantity the IEMOCAP reading used -- the surrogate
@@ -234,12 +245,16 @@ def main(root, output=None):
         # only printed for a positive gain; for a negative one the signed numbers speak.
         if gain > 0:
             share = f'{100 * recovered / gain:17.1f}%'
+            share_text = (f'{share} [{share_lo:.1f}, {share_hi:.1f}]'
+                          if np.isfinite(share_lo) else share)
         elif gain < 0:
             share = f'{"n/a (gain < 0)":>19s}'
+            share_text = share
         else:
             share = f'{"n/a (gain is 0)":>19s}'
+            share_text = share
         say(f'   {arm:16s} {arm_score:13.2f}% {with_rule:14.2f}% {base_with_rule:15.2f}% '
-            f'{share}   (the surrogate on its own {recovered:+.2f} pp of {gain:+.2f} pp; '
+            f'{share_text}   (the surrogate on its own {recovered:+.2f} pp of {gain:+.2f} pp; '
             f'the rule on the arm adds {with_rule - arm_score:+.2f} pp [{lo:+.2f}, {hi:+.2f}]; '
             f'the control on its own fit rows {control:+.2f} pp)')
 
