@@ -80,7 +80,8 @@ log "the pre-declared reading is in the header of this script"
 for path in "$PY" "$BASE_CONFIG" "$AVQA_RUN/mcq.jsonl" "$TRAIN_RUN/train/AQ-all/result.json"; do
     [ -e "$path" ] || stop "missing $path"
 done
-log "manifests: $(wc -l < "$AVQA_RUN/mcq.jsonl") rows from $AVQA_RUN"
+EXPECTED_ROWS=$(wc -l < "$AVQA_RUN/mcq.jsonl")
+log "manifests: $EXPECTED_ROWS rows from $AVQA_RUN"
 
 # The manifests are COPIED, not referenced: the historical run folder is never written to.
 if [ ! -f "$RUN/aqa/mcq.jsonl" ]; then
@@ -90,27 +91,106 @@ if [ ! -f "$RUN/aqa/mcq.jsonl" ]; then
     log "manifests copied to $RUN/aqa; the historical folder is read only"
 fi
 
+# ---------------------------------------------------------------------------
+# The check that the artefact is really the artefact.
+#
+# A step that "exited 0" is not evidence that it produced what it was supposed to.  This
+# validation reads the output files back and confirms that they are the extraction of the
+# manifest we asked for: the right number of rows, the right manifest digest, logits that
+# are finite where they should be, and one gold letter per row.  A file that merely EXISTS
+# is not enough -- an earlier run of this script was fooled by a placeholder, because the
+# step only checked for the file's presence.
+# ---------------------------------------------------------------------------
+validate_logits() {
+    "$PY" - "$1" "$2" "$EXPECTED_ROWS" <<'PYEOF'
+import json, sys
+from pathlib import Path
+import numpy as np
+
+folder, arm, expected_rows = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+mcq = folder / arm / 'mcq'
+for name in ('logits.npy', 'rows.jsonl', 'done.json'):
+    path = mcq / name
+    if not path.exists():
+        raise SystemExit(f'{arm}: {name} is missing')
+    if path.stat().st_size == 0:
+        raise SystemExit(f'{arm}: {name} is empty')
+
+try:
+    rows = [json.loads(line) for line in open(mcq / 'rows.jsonl')]
+except ValueError as exc:
+    raise SystemExit(f'{arm}: rows.jsonl is not readable JSON ({exc})')
+if len(rows) != expected_rows:
+    raise SystemExit(f'{arm}: {len(rows)} rows extracted, {expected_rows} expected')
+if len({r['id'] for r in rows}) != len(rows):
+    raise SystemExit(f'{arm}: the row ids are not unique')
+
+try:
+    done = json.load(open(mcq / 'done.json'))
+except ValueError as exc:
+    raise SystemExit(f'{arm}: done.json is not readable JSON ({exc})')
+if done.get('rows') != expected_rows:
+    raise SystemExit(f"{arm}: done.json says {done.get('rows')} rows, {expected_rows} expected")
+
+try:
+    logits = np.load(mcq / 'logits.npy')
+except ValueError as exc:
+    raise SystemExit(f'{arm}: logits.npy is not a readable array ({exc})')
+if logits.shape[0] != expected_rows:
+    raise SystemExit(f'{arm}: the logits have {logits.shape[0]} rows, {expected_rows} expected')
+if logits.shape[1] < 4:
+    raise SystemExit(f'{arm}: the logits are only {logits.shape[1]} wide')
+for r, row in zip(logits, rows):
+    n = row['n']
+    if not np.isfinite(r[:n]).all():
+        raise SystemExit(f"{arm}: row {row['id']} has a non-finite logit")
+    if np.isfinite(r[n:]).any():
+        raise SystemExit(f"{arm}: row {row['id']} has a finite value in its PADDING")
+    if row['gold'] not in 'ABCDEFGH':
+        raise SystemExit(f"{arm}: row {row['id']} has no gold letter")
+
+# The strongest check of all: the extracted rows must BE the manifest's rows, in order.
+# This is what catches an extraction that ran against a different manifest, or against a
+# placeholder -- a file that merely exists is not the extraction we asked for.
+manifest = [json.loads(line) for line in open(folder.parent / 'aqa' / 'mcq.jsonl')]
+if len(manifest) != len(rows):
+    raise SystemExit(f'{arm}: the manifest has {len(manifest)} rows, {len(rows)} were extracted')
+for i, (m, r) in enumerate(zip(manifest, rows)):
+    if r['id'] != m['id']:
+        raise SystemExit(f'{arm}: row {i} is {r["id"]}, the manifest has {m["id"]}')
+print(f'{arm}: {logits.shape[0]} rows, {logits.shape[1]} options, all finite, ids match the manifest')
+PYEOF
+}
+
 # The option logits, which the surrogate needs.  One .npy per arm.
 if [ ! -f "$RUN/logits/frozen-base/mcq/done.json" ]; then
     "$PY" -m experiments.hearside_pilot.aqa_logits --folder "$RUN/aqa" --model-config "$BASE_CONFIG" \
         --method frozen-base --arm frozen-base --output "$RUN/logits" \
         > "$RUN/logs/logits-frozen-base.log" 2>&1 \
         || stop "extracting the frozen base's option logits failed; see logs/logits-frozen-base.log: $(tail -1 "$RUN/logs/logits-frozen-base.log")"
-    log "frozen-base option logits extracted"
 fi
+validate_logits "$RUN/logits" frozen-base \
+    || stop "the frozen base's option logits do not pass validation; the run cannot continue"
+log "frozen-base option logits extracted and validated"
 
 for arm in $ARMS; do
     result="$TRAIN_RUN/train/$arm/result.json"
     [ -f "$result" ] || { log "$arm has no trained checkpoint, skipped"; continue; }
-    [ -f "$RUN/logits/$arm/mcq/done.json" ] && { log "$arm already extracted"; continue; }
-    started=$SECONDS
-    "$PY" -m experiments.hearside_pilot.aqa_logits --folder "$RUN/aqa" \
-        --model-config "$TRAIN_RUN/configs/$arm.json" --method ta-lora \
-        --checkpoint "$(field "$result" best_checkpoint)" --arm "$arm" --output "$RUN/logits" \
-        > "$RUN/logs/logits-$arm.log" 2>&1
-    code=$?
-    log "$arm option logits (exit $code, $(((SECONDS - started) / 60)) min)"
-    [ "$code" -eq 0 ] || log "$arm could not be scored; see logs/logits-$arm.log: $(tail -1 "$RUN/logs/logits-$arm.log")"
+    if [ ! -f "$RUN/logits/$arm/mcq/done.json" ]; then
+        started=$SECONDS
+        "$PY" -m experiments.hearside_pilot.aqa_logits --folder "$RUN/aqa" \
+            --model-config "$TRAIN_RUN/configs/$arm.json" --method ta-lora \
+            --checkpoint "$(field "$result" best_checkpoint)" --arm "$arm" --output "$RUN/logits" \
+            > "$RUN/logs/logits-$arm.log" 2>&1
+        code=$?
+        log "$arm option logits (exit $code, $(((SECONDS - started) / 60)) min)"
+        [ "$code" -eq 0 ] || log "$arm could not be scored; see logs/logits-$arm.log: $(tail -1 "$RUN/logs/logits-$arm.log")"
+    fi
+    if validate_logits "$RUN/logits" "$arm"; then
+        log "$arm option logits validated"
+    else
+        stop "$arm's option logits do not pass validation; the run cannot continue"
+    fi
 done
 
 # The analysis.  It has to FAIL the run when it fails, and the summary file has to exist:
