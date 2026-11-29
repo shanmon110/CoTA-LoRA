@@ -459,7 +459,17 @@ IEMOCAP 的类别是已知的，所以这个检验比 AVQA 锐利得多：
   | AVQA 13 个臂 | `hearside-avqa-same-dist-*/avqa/runs/*/mcq/predictions.jsonl` | **13/13 一致，最大差 0.00 pp** |
   | Q7 四臂 + 六个配对 CI + 四个重映射天花板 | `cota-comparison-*/mmau/runs/*/mcq/predictions.jsonl` | **全部一致**（−0.81 / +0.51，CI [−1.52, −0.13]） |
   | 开放式表（子弹率 + 三条规则） | `runs/*/text/predictions.jsonl` | **用仓库自己的 `open_ended_rules.py` 逐位复现** |
-  **三次重算的输入都是逐题预测，不是任何 `summary/*.md`。**
+  | 逐类别表（13 列 × 4 类 + 极差 + Spearman） | `runs/*/mcq/predictions.jsonl` | **13/13 一致，但查出工具的一个缺陷（见下）** |
+  **四次重算的输入都是逐题预测，不是任何 `summary/*.md`。**
+
+**第四次重算查出了第六个缺陷（已修，`bbd9eae`）：**
+`category_shift.py` 用 `choices.index(gold_text)` 重算 gold 字母，
+**只取第一个匹配**；而留出 AVQA 有 **92 行选项含重复文本、48 行的重复项就是 gold**，
+**同一个选项文本出现在两个位置时两个都是对的**（评测代码 `correct_letters()` 就是这么算的）。
+**结果逐类别表里 3 个格子偏大 0.1 pp**（`AQ-all-s44` 的 `Happening` +9.2→+9.1、
+`AQ-first4` +8.1→+8.0、`AQ-first4-s44` +8.4→+8.3），**极差和 Spearman 不变，
+中心论点不受影响**，骨架已改。
+**两个新测试对着旧代码验过：旧代码下失败，修好后通过。**
 
 **一个过程中的插曲（值得记下来）：** 我先自己写了个快算版本，
 数字差了约 1 pp。**原因是我用了粗糙的 `lstrip('- ')`，
