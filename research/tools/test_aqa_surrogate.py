@@ -96,3 +96,133 @@ def test_the_frozen_base_is_scored_before_the_trained_arms():
     ordered = ['frozen-base'] + [a for a in available if a != 'frozen-base']
     assert ordered[0] == 'frozen-base'
     assert set(ordered) == set(available)
+
+def build_run(tmp_path, arm_logits, base_logits, gold):
+    """A scoring folder the tool can read: one .npy and one rows.jsonl per arm."""
+    import json
+    root = tmp_path / 'logits'
+    letters = 'ABCD'
+    rows = [dict(id=f'q{i}#s0', shift=0, gold=letters[int(g)], n=4, question=f'q{i}',
+                 options=['a', 'b', 'c', 'd']) for i, g in enumerate(gold)]
+    for arm, logits in (('frozen-base', base_logits), ('arm', arm_logits)):
+        target = root / arm / 'mcq'
+        target.mkdir(parents=True, exist_ok=True)
+        np.save(target / 'logits.npy', np.asarray(logits, dtype=np.float32))
+        (target / 'rows.jsonl').write_text(
+            ''.join(json.dumps(r) + '\n' for r in rows))
+        (target / 'done.json').write_text(json.dumps(dict(rows=len(rows))))
+    return root
+
+
+def parse_share(line):
+    """The share and its interval out of one table row.
+
+    The row reads `arm  as-it-answers  arm+rule  base+rule  share%  [lo, hi]  (...)`,
+    and the interval is printed with a space after the comma, so it spans two tokens.
+    """
+    tokens = line.split()
+    for i, tok in enumerate(tokens):
+        if tok.startswith('['):
+            lo = float(tok.lstrip('[').rstrip(','))
+            hi = float(tokens[i + 1].rstrip(']').rstrip(','))
+            point = float(tokens[i - 1].rstrip('%'))
+            return point, lo, hi
+    raise AssertionError('no interval in ' + line)
+
+
+def test_the_share_is_measured_against_the_bare_base(tmp_path):
+    """The gain is the arm's own answer over the base's OWN answer.
+
+    The bug this catches: the bootstrap computed the denominator as
+    (arm + rule) - (base + rule) and the numerator as (base + rule) - (bare arm),
+    which are different quantities from the point estimate's
+    gain = bare arm - bare base and recovered = (base + rule) - bare base.  The
+    intervals that came out of it were nonsense -- [-100.1, -93.1] and
+    [-1780.8, +521.9] -- while the point estimates looked fine, so only a test
+    that compares the two can catch it.
+    """
+    import contextlib
+    import io
+    import json
+
+    from research.tools import aqa_surrogate
+
+    rng = np.random.default_rng(0)
+    n = 400
+    gold = np.array([i % 4 for i in range(n)])
+    base = rng.normal(size=(n, 4))
+    # the arm is the base with a shift toward the gold, so the gain is positive
+    arm = base.copy()
+    arm[np.arange(n), gold] += 1.0
+    root = build_run(tmp_path, arm, base, gold)
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        aqa_surrogate.main(root, None)
+    out = buf.getvalue()
+
+    line = [l for l in out.splitlines()
+            if l.strip().startswith('arm ') and '%' in l][0]
+    # the share is printed with an interval; a nonsense interval is the symptom
+    point, lo, hi = parse_share(line)
+    assert -50.0 < lo < hi < 150.0, line
+    # and the interval has to contain the point estimate
+    assert lo <= point <= hi, line
+
+
+def test_a_gain_that_rounds_to_zero_is_not_given_a_share(tmp_path):
+    """`AQ-last4` gains 0.08 pp, so its share has a near-zero denominator.
+
+    The share is then numerically unstable, and the honest reading is that there
+    is no share to report, not a precise-looking wrong number.
+    """
+    import contextlib
+    import io
+
+    from research.tools import aqa_surrogate
+
+    rng = np.random.default_rng(1)
+    n = 400
+    gold = np.array([i % 4 for i in range(n)])
+    base = rng.normal(size=(n, 4))
+    arm = base.copy()
+    arm[np.arange(n), gold] += 0.004  # a gain of a few hundredths of a point
+    root = build_run(tmp_path, arm, base, gold)
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        aqa_surrogate.main(root, None)
+    out = buf.getvalue()
+    line = [l for l in out.splitlines()
+            if l.strip().startswith('arm ') and '%' in l][0]
+    assert 'n/a (gain is 0)' in line, line
+
+
+def test_a_share_whose_denominator_is_small_is_wide_rather_than_precise(tmp_path):
+    """A small but non-zero gain gives a WIDE interval, not a tight wrong one.
+
+    This is the case the real `AQ-last4` arm falls into on AVQA: its gain is
+    +0.08 pp, its share comes out at 38.8% with an interval from -615% to
+    +1480%, and the honest reading is that the share is not determined.
+    """
+    import contextlib
+    import io
+
+    from research.tools import aqa_surrogate
+
+    rng = np.random.default_rng(3)
+    n = 800
+    gold = np.array([i % 4 for i in range(n)])
+    base = rng.normal(size=(n, 4))
+    arm = base.copy()
+    arm[np.arange(n), gold] += 0.03  # a gain of about a tenth of a point
+    root = build_run(tmp_path, arm, base, gold)
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        aqa_surrogate.main(root, None)
+    out = buf.getvalue()
+    line = [l for l in out.splitlines()
+            if l.strip().startswith('arm ') and '%' in l][0]
+    point, lo, hi = parse_share(line)
+    assert hi - lo > 100.0, line

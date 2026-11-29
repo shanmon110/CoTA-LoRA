@@ -167,6 +167,9 @@ def main(root, output=None):
         if [r['id'] for r in rows] != [r['id'] for r in base_rows]:
             raise ValueError(f'{arm}: rows differ from the frozen base')
         raw = z.argmax(axis=1)
+        # the BARE frozen base's answer, needed for the share: the gain is measured against
+        # the base as it answers, not against the base with the arm's rule on it.
+        base_raw = base_z.argmax(axis=1)
         ones = np.ones(len(gold))
         arm_score = accuracy(raw, keep, ones, gold)
 
@@ -183,13 +186,20 @@ def main(root, output=None):
                 arm_rule = apply_rule(bias, z[idx], n_options[idx])
                 base_rule = apply_rule(bias, base_z[idx], n_options[idx])
                 pieces.append((idx, raw[idx].copy(), arm_rule.argmax(axis=1),
-                               base_rule.argmax(axis=1)))
+                               base_rule.argmax(axis=1), base_raw[idx].copy()))
         ones_p = np.ones(len(gold))
 
         def mean_score(kind, weights):
             vals = []
-            for idx, praw, parc, pbase in pieces:
-                pred = praw if kind == 'raw' else (parc if kind == 'arm' else pbase)
+            for idx, praw, parc, pbase, pbare in pieces:
+                if kind == 'raw':
+                    pred = praw
+                elif kind == 'arm':
+                    pred = parc
+                elif kind == 'base':
+                    pred = pbase
+                else:  # 'bare': the frozen base as it answers, with no rule
+                    pred = pbare
                 # `idx` indexes the global rows, so every per-row array is sliced with it
                 vals.append(accuracy(pred, keep[idx], weights[idx], gold[idx]))
             return float(np.mean(vals))
@@ -223,8 +233,8 @@ def main(root, output=None):
             # The share is recomputed inside the SAME draw, so its interval accounts for the
             # correlation between the gain and the recovery.  Drawing them separately would
             # understate the interval, because both are functions of the same resampled rows.
-            g = mean_score('arm', w) - mean_score('base', w)
-            r = mean_score('base', w) - mean_score('raw', w)
+            g = mean_score('arm', w) - mean_score('bare', w)
+            r = mean_score('base', w) - mean_score('bare', w)
             share_draws.append(100 * r / g if g > 0 else np.nan)
         lo, hi = np.percentile(draws, [2.5, 97.5])
         share_draws = np.asarray(share_draws, dtype=float)
@@ -238,6 +248,12 @@ def main(root, output=None):
         # that can reproduce a gain over the base, because the other two start from the arm's own
         # logits and already contain whatever the arm learned.
         recovered = base_with_rule - base_score
+        # The point estimate below and the bootstrap above must be the same quantity.
+        # `gain` is the arm's own answer over the frozen base's own answer; `recovered` is
+        # the frozen base with the arm's rule over the frozen base's own answer.  The
+        # bootstrap above used the arm-WITH-the-rule and the base-WITH-the-rule for the
+        # denominator, which made it a different (and meaningless) ratio; it now uses the
+        # same two columns as this point estimate.
         # A share of the gain only means something when the gain is POSITIVE.  On MMAU the arms
         # transfer NEGATIVELY, so a ratio of two negative numbers reads as a large positive
         # share while the surrogate actually reproduced a LOSS of the same size -- which would
