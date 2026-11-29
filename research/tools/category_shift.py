@@ -70,8 +70,18 @@ def per_category(folder, arm, manifest, mcq_rows, field):
         if category is None:
             continue
         counts[category] += 1
-        gold = chr(ord('A') + row['choices'].index(row['gold_text']))
-        hits[category] += (given['prediction'].strip() == gold)
+        # Every option whose TEXT equals the gold text is acceptable, not just the first one.
+        # 92 of the 12,004 held-out rows have a duplicated option, and in 48 of them the
+        # duplicated one IS the gold.  `choices.index(gold_text)` would take only the first
+        # match and score a correct answer to the duplicate as wrong; the project's own
+        # scoring code (`experiments/ms_swift_aqa/evaluate.py::correct_letters`) accepts all
+        # of them, and it stores them in the predictions as `correct_letters`.  Reading that
+        # field keeps the two in step.
+        accepted = given.get('correct_letters')
+        if not accepted:
+            accepted = [chr(ord('A') + k) for k, text in enumerate(row['choices'])
+                        if text == row['gold_text']]
+        hits[category] += (given['prediction'].strip() in accepted)
     return ({c: 100.0 * hits[c] / n for c, n in counts.items()}, dict(counts))
 
 

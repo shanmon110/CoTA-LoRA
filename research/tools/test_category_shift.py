@@ -88,3 +88,53 @@ def test_the_categories_are_reported_with_the_base_accuracy(tmp_path):
     folder = build(tmp_path, ['easy', 'hard'], {'easy': 4, 'hard': 1}, {'easy': 4, 'hard': 4})
     out = run_tool(folder)
     assert 'easy 100.0' in out and 'hard 25.0' in out, out
+
+def test_a_duplicated_option_is_accepted_at_every_position(tmp_path):
+    """A duplicated option is correct at EVERY position it appears at.
+
+    The held-out AVQA manifest has 92 rows with a duplicated option, and in 48 of
+    them the duplicated option is the gold one.  `choices.index(gold_text)` takes
+    only the first match, so it would score a correct answer at the second
+    position as wrong -- the project's own scoring code accepts all of them, and
+    the difference is exactly the 0.1 pp that was found when this table was
+    recomputed from the per-item predictions.
+    """
+    folder = tmp_path / 'avqa'
+    (folder / 'runs').mkdir(parents=True, exist_ok=True)
+    holdout = tmp_path / 'holdout'
+    holdout.mkdir(exist_ok=True)
+
+    manifest = [{'id': 'q0', 'question_type': 'hard'}]
+    rows = [{'id': 'q0#s0', 'choices': ['Shooting', 'Nailing', 'skiing', 'Shooting'],
+             'gold_text': 'Shooting'}]
+    (holdout / 'holdout.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in manifest))
+    (folder / 'mcq.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+    # the base answers the first copy, the arm answers the SECOND copy: both are correct
+    for arm, letter in (('frozen-base', 'A'), ('arm', 'D')):
+        out = [dict(id='q0#s0', prediction=letter, reference='A',
+                    correct_letters=['A', 'D'], is_correct=True)]
+        path = folder / 'runs' / arm / 'mcq'
+        path.mkdir(parents=True, exist_ok=True)
+        (path / 'predictions.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in out))
+    out = run_tool(folder, min_rows=1)
+    assert 'hard +0.0' in out, out
+
+
+def test_a_duplicated_option_without_correct_letters_still_works(tmp_path):
+    """The same row, scored from the choices alone when the field is absent."""
+    folder = tmp_path / 'avqa'
+    (folder / 'runs').mkdir(parents=True, exist_ok=True)
+    holdout = tmp_path / 'holdout'
+    holdout.mkdir(exist_ok=True)
+    (holdout / 'holdout.jsonl').write_text(json.dumps({'id': 'q0', 'question_type': 'hard'}) + '\n')
+    (folder / 'mcq.jsonl').write_text(json.dumps(
+        {'id': 'q0#s0', 'choices': ['Shooting', 'Nailing', 'skiing', 'Shooting'],
+         'gold_text': 'Shooting'}) + '\n')
+    for arm, letter in (('frozen-base', 'A'), ('arm', 'D')):
+        out = [dict(id='q0#s0', prediction=letter, reference='A')]
+        path = folder / 'runs' / arm / 'mcq'
+        path.mkdir(parents=True, exist_ok=True)
+        (path / 'predictions.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in out))
+    out = run_tool(folder, min_rows=1)
+    assert 'hard +0.0' in out, out
