@@ -453,6 +453,12 @@ IEMOCAP 的类别是已知的，所以这个检验比 AVQA 锐利得多：
 - **Q7（三臂比较）跑完，结论是传输线关闭**：
   `cota-qa-live` 比匹配的 `lora-r12` **差 0.81 pp**（CI [−1.52, −0.13]），
   预声明阈值 +2 pp。**"没有增益"是合法结果，而这就是结果。**
+- **独立重算（2026-11-29）：两张主表都从逐题预测重算，与记录逐位一致**
+  | 表 | 输入 | 结果 |
+  |---|---|---|
+  | AVQA 13 个臂 | `hearside-avqa-same-dist-*/avqa/runs/*/mcq/predictions.jsonl` | **13/13 一致，最大差 0.00 pp** |
+  | Q7 四臂 + 六个配对 CI + 四个重映射天花板 | `cota-comparison-*/mmau/runs/*/mcq/predictions.jsonl` | **全部一致**（−0.81 / +0.51，CI [−1.52, −0.13]） |
+  **两次重算的输入都是逐题预测，不是任何 `summary/*.md`。**
 - **P5'（同分布 AVQA 的替身检验）在跑**（2026-11-29 08:39 开跑，
   `experiments/hearside_pilot/run_avqa_surrogate.sh`）：
   **判据在跑前写下**（`research/notes-20261127-diagnosis-and-plan.md` 的 P5' 一节）。
