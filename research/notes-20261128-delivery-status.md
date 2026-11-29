@@ -458,7 +458,16 @@ IEMOCAP 的类别是已知的，所以这个检验比 AVQA 锐利得多：
   |---|---|---|
   | AVQA 13 个臂 | `hearside-avqa-same-dist-*/avqa/runs/*/mcq/predictions.jsonl` | **13/13 一致，最大差 0.00 pp** |
   | Q7 四臂 + 六个配对 CI + 四个重映射天花板 | `cota-comparison-*/mmau/runs/*/mcq/predictions.jsonl` | **全部一致**（−0.81 / +0.51，CI [−1.52, −0.13]） |
-  **两次重算的输入都是逐题预测，不是任何 `summary/*.md`。**
+  | 开放式表（子弹率 + 三条规则） | `runs/*/text/predictions.jsonl` | **用仓库自己的 `open_ended_rules.py` 逐位复现** |
+  **三次重算的输入都是逐题预测，不是任何 `summary/*.md`。**
+
+**一个过程中的插曲（值得记下来）：** 我先自己写了个快算版本，
+数字差了约 1 pp。**原因是我用了粗糙的 `lstrip('- ')`，
+而仓库的工具是按 `BULLET` 正则剥掉项目符号、再去掉口语前缀
+（"the answer is:"）、最后做大小写和空白归一化。**
+**用仓库自己的工具重算，数字逐位一致。**
+**教训：重新实现一个评分规则去"独立核��"，核的其实是我自己写错的那个规则，
+不是记录里的那个。**
 - **P5'（同分布 AVQA 的替身检验）在跑**（2026-11-29 08:39 开跑，
   `experiments/hearside_pilot/run_avqa_surrogate.sh`）：
   **判据在跑前写下**（`research/notes-20261127-diagnosis-and-plan.md` 的 P5' 一节）。
